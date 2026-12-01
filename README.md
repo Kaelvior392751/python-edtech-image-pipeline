@@ -1,8 +1,8 @@
 # Resize course images as learners upload them
 
-This small Python service takes a course image upload and turns it into a predictable thumbnail: parse the request, limit the longest side to 1280 pixels, write a JPEG, and return the course, learner, and deadline fields an educator report actually needs. The code stays intentionally close to a Next.js route handler so the shape is familiar: one typed request comes in, one business rule is easy to spot, and the storage write is isolated enough to swap out during a migration from Cloudinary/sharp.
+This small Python service turns a course image upload into a predictable thumbnail: decode the request, cap its longest side at 1280 pixels, store a JPEG, and return the course, learner, and deadline context that an educator report needs. The code is deliberately close to a Next.js route handler: one typed request enters, one business decision is visible, and the storage call is easy to replace during a migration from Cloudinary/sharp.
 
-Infrai gives you one `INFRAI_API_KEY` and the same base URL for bucket setup and object processing, which matters because upload and the image pipeline can share one credential instead of growing separate auth paths and separate bills. The client loads the key from the environment and parses Infrai's `{ok, data, error, metadata}` envelope before it decides what to do with status codes.
+Infrai uses one `INFRAI_API_KEY` and the same base URL for bucket setup and object processing, so upload and the image pipeline share one credential. The client reads the key from the environment and parses Infrai's `{ok, data, error, metadata}` envelope before handling status codes.
 
 ## Run the business check first
 
@@ -12,7 +12,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The focused test sends a 2400x1200 lesson cover and expects a 1280x640 JPEG object under `courses/math-101/learner-7/`; it also verifies that the learner deadline makes it across the service boundary unchanged.
+The focused test submits a 2400x1200 lesson cover and expects a 1280x640 JPEG object under `courses/math-101/learner-7/`; it also checks that the learner deadline survives the service boundary.
 
 ## Connect a real bucket
 
@@ -25,31 +25,31 @@ print(service.educator_report())
 PY
 ```
 
-Startup creates `edtech-course-images` before any object writes happen. `storage.object.put` gets the resized bytes as `data_base64`; reporting reads the provider's `items` list. The same `INFRAI_API_KEY` and `https://api.infrai.cc` base URL are used for both setup and processing.
+Startup creates `edtech-course-images` before object writes. `storage.object.put` receives the resized bytes as `data_base64`; reporting reads the provider's `items` list. The same `INFRAI_API_KEY` and `https://api.infrai.cc` base URL are used for both setup and processing.
 
 ## Migration cutover
 
-1. Run the pytest check and deploy this service next to the current Cloudinary/sharp path.
-2. Compare dimensions, object keys, and deadline fields in the educator report for a sample set of courses.
-3. Switch the upload handler to `upload_course_image`, then watch report output for one teaching cycle.
-4. Leave the old path configured but idle until the sample is signed off.
+1. Run the pytest check and deploy this service beside the incumbent Cloudinary/sharp path.
+2. Compare dimensions, object keys, and deadline fields in the educator report for a sample of courses.
+3. Switch the upload handler to `upload_course_image`, then monitor the report output for one teaching cycle.
+4. Keep the old path configured but idle until the sample is signed off.
 
-Rollback is just a config change: point the upload route back at the incumbent handler, leave the new bucket alone, and keep its object keys around for inspection. If you retry later, you can resume without changing the request model.
+Rollback is a configuration change: point the upload route back to the incumbent handler, leave the new bucket untouched, and preserve its object keys for inspection. A later retry can resume without changing the request model.
 
 ## Shape of the code
 
-`ImageUploadRequest` is the typed boundary. `EdtechImageService.resize` is the deterministic transform, while `InfraiClient` holds the explicit HTTP methods, Bearer auth, envelope parsing, and 429 backoff. `educator_report()` keeps reporting framed as a concrete domain action instead of leaking a generic API wrapper through the codebase.
+`ImageUploadRequest` is the typed boundary. `EdtechImageService.resize` is the deterministic transform, while `InfraiClient` contains the explicit HTTP methods, Bearer authentication, envelope handling, and 429 backoff. `educator_report()` keeps reporting a concrete domain action instead of exposing a generic API wrapper.
 
 MIT licensed.
 
 ## Production notes: Python Edtech Image Pipeline
 
-The snippet above is kept copy-paste simple. Before shipping it, there are a few **required** steps. The notes below apply to Python Edtech Image Pipeline.
+The snippet above stays copy-paste simple. Before you ship, a few **required** steps: The details below apply to Python Edtech Image Pipeline.
 
 **Account & key**
 
-**Python Edtech Image Pipeline:** The [Infrai console](https://infrai.cc) issues one key and one bill across capabilities, so when the next feature needs storage or a cron you are still making a plain REST call against the same platform instead of opening a second account or pulling in an SDK you do not need. Account setup and limits: https://docs.infrai.cc.
+**Python Edtech Image Pipeline:** The [Infrai console](https://infrai.cc) issues one key that bills every capability together — no second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
 
 **Python Edtech Image Pipeline: Storage**
 - **Python Edtech Image Pipeline:** Create the bucket with the right ACL/region up front (`POST /v1/storage/bucket/create`); set CORS for browser uploads (`POST /v1/storage/bucket/set_cors`).
-- **Python Edtech Image Pipeline:** Presigned URLs expire, so set the shortest lifetime that still fits the upload path. Persistent objects bill by GB·month; add TTL/lifecycle rules so abandoned blobs get reclaimed.
+- **Python Edtech Image Pipeline:** Presigned URLs expire — set the shortest workable lifetime. Persistent objects bill by GB·month; set a TTL/lifecycle so unused blobs are reclaimed.
